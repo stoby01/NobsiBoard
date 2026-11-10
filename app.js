@@ -382,6 +382,10 @@ let deferredInstallPrompt = null;
 let installHelpOpen = false;
 let familyCodeEditorOpen = false;
 let welcomeOpen = !state.welcomeSeen;
+let helpOpen = false;
+let helpStep = 0;
+let helpDemoType = "single";
+let helpReturnFocus = null;
 let modePickerOpen = false;
 let modePickerCategory = "classic";
 let pendingModeId = "";
@@ -775,6 +779,7 @@ function setSyncRuntime(status, detail, error = "", shouldRender = true) {
 }
 
 function render() {
+  const helpBackdrop = helpOpen ? app.querySelector(".help-backdrop") : null;
   const runningIntro = isRestjagdIntroVisible() && !restjagdIntro.settled
     ? app.querySelector(".restjagd-intro-backdrop") : isRouletteIntroVisible() && !rouletteIntro.settled
       ? app.querySelector(".roulette-intro-backdrop") : null;
@@ -800,6 +805,7 @@ function render() {
         ${tabButton("players", "Spieler")}
         ${tabButton("connection", "Verbindung")}
       </nav>
+      <div class="help-access"><button class="ghost" data-action="open-help">Neuigkeiten &amp; Hilfe</button></div>
       ${renderUpdateNotice()}
 
       <main class="main">
@@ -816,12 +822,17 @@ function render() {
     openAvatarBackdrop.querySelector(".avatar-fields").scrollTop = avatarScrollTop;
     focusedAvatarChoice?.focus({ preventScroll: true });
   }
+  if (helpBackdrop) app.querySelector(".help-backdrop")?.replaceWith(helpBackdrop);
   syncModePickerUI();
   scheduleAiTurn();
   scheduleStartingPlayer();
 }
 
 function renderMainContent() {
+  return renderHelpNotice() + renderViewContent();
+}
+
+function renderViewContent() {
   if (state.activeView === "game") return renderGameView();
   if (state.activeView === "stats") return renderStatsView();
   if (state.activeView === "players") return renderPlayersView();
@@ -832,6 +843,7 @@ function renderMainContent() {
 function renderOverlays() {
   return `
     ${welcomeOpen ? renderWelcomePopup() : ""}
+    ${helpOpen ? renderHelpGuide() : ""}
     ${modePickerOpen ? renderModePicker() : ""}
     ${isRestjagdIntroVisible() ? renderRestjagdIntro() : ""}
     ${isRouletteIntroVisible() ? renderRouletteIntro() : ""}
@@ -852,7 +864,7 @@ function renderMainOnly() {
   }
   main.innerHTML = renderMainContent();
   const overlayRoot = app.querySelector("#overlay-root");
-  if (overlayRoot && !isRestjagdIntroVisible() && !isRouletteIntroVisible()
+  if (overlayRoot && !helpOpen && !isRestjagdIntroVisible() && !isRouletteIntroVisible()
     && !(avatarEditorPlayerId && overlayRoot.querySelector(".avatar-editor"))) overlayRoot.innerHTML = renderOverlays();
   syncModePickerUI();
   scheduleAiTurn();
@@ -1035,6 +1047,7 @@ function renderModePicker() {
 }
 
 function syncModePickerUI() {
+  document.body.classList.toggle("help-open", helpOpen);
   document.body.classList.toggle("mode-picker-open", modePickerOpen);
   document.body.classList.toggle("restjagd-intro-open", isRestjagdIntroVisible());
   document.body.classList.toggle("roulette-intro-open", isRouletteIntroVisible());
@@ -3904,6 +3917,15 @@ document.addEventListener("click", (event) => {
   const button = event.target.closest("[data-action]");
   if (!button || button.disabled) return;
   const action = button.dataset.action;
+  if (action === "open-help") openHelp(Number(button.dataset.step || 0));
+  if (action === "help-step") updateHelpStep(Number(button.dataset.step));
+  if (action === "help-demo") {
+    helpDemoType = button.dataset.type;
+    refreshHelp('[data-action="help-demo"][data-type="' + helpDemoType + '"]');
+  }
+  if (action === "close-help") closeHelp(false);
+  if (action === "finish-help") closeHelp(true);
+  if (action === "dismiss-help-notice") { state.helpSeenVersion = 1; saveAndRenderMain(); }
   if (action === "set-ai-enabled" && !state.activeGame) {
     state.setup.aiEnabled = button.dataset.enabled === "true";
     saveAndRenderMain();
@@ -4031,6 +4053,16 @@ document.addEventListener("submit", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (helpOpen) {
+    if (event.key === "Escape") { event.preventDefault(); closeHelp(false); }
+    if (event.key === "Tab") {
+      const controls = [...app.querySelectorAll('.help-dialog button:not([disabled])')];
+      const first = controls[0]; const last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    }
+    return;
+  }
   if (checkoutHelpOpen && event.key === "Escape") {
     checkoutHelpOpen = false;
     render();
@@ -4252,4 +4284,73 @@ function finishStartSelection() {
   if (isRestjagd(game)) openRestjagdIntro(game);
   if (isDartRoulette(game)) openRouletteIntro(game);
   queueActiveGameSync(expectedRevision);
+}
+
+function renderHelpNotice() {
+  if (state.helpSeenVersion === 1 || welcomeOpen || state.activeGame) return "";
+  return `<section class="panel panel-pad help-notice" aria-labelledby="help-news-title">
+    <span class="small-pill">Neu erklärt</span><h2 id="help-news-title">So geht’s mit NobsiBoard</h2>
+    <p>Zahlen eingeben und den Startspieler ausspielen. Schau dir beides in Ruhe an.</p>
+    <div class="actions"><button class="primary" data-action="open-help">Kurz ansehen</button><button class="secondary" data-action="dismiss-help-notice">Verstanden</button></div>
+  </section>`;
+}
+
+function renderHelpGuide() {
+  const titles = ["So trägst du deine Darts ein", "Eingaben ändern und abschließen", "Wer fängt an?"];
+  const demo = helpDemoType === "double" ? "D20" : helpDemoType === "triple" ? "T20" : "20";
+  const points = helpDemoType === "double" ? 40 : helpDemoType === "triple" ? 60 : 20;
+  const pages = [
+    `<p>Wirf deine Darts. Trage danach jeden Treffer einzeln ein.</p>
+      <ol class="help-steps"><li><strong>Tippe auf die getroffene Zahl.</strong> Für eine einfache 20 reicht ein Tipp auf 20.</li>
+      <li><strong>Doppel oder Dreifach getroffen?</strong> Tippe direkt danach auf „Double“ oder „Triple“.</li><li><strong>Dann folgt die nächste Zahl.</strong> Sie zählt zunächst wieder einfach.</li></ol>
+      <div class="help-example"><span>Hier ausprobieren · Beispiel mit der 20</span>
+        <div class="help-number">20</div><span class="help-arrow" aria-hidden="true">↓</span>
+        <div class="help-demo-result" role="status"><strong>${demo}</strong><span>${points} Punkte</span></div>
+        <div class="help-demo-buttons">${[["single","Einfach"],["double","Double"],["triple","Triple"]].map(([type,label])=>`<button class="secondary ${helpDemoType === type ? "selected" : ""}" data-action="help-demo" data-type="${type}" aria-pressed="${helpDemoType === type}">${label}</button>`).join("")}</div>
+        <small>Eine Übung. Deine Spielstände bleiben dabei erhalten.</small></div>`,
+    `<div class="help-example"><div class="help-sample-darts"><span>20</span><span class="help-highlight">T19</span><span>5</span></div><p><strong>Falschen Treffer eingegeben?</strong><br>Tippe oben auf den betreffenden Dart. Wähle dann die richtige Zahl oder ändere Einfach, Double oder Triple.</p></div>
+      <ul class="help-steps"><li><strong>Vorbei</strong> zählt 0 Punkte. <strong>Bull</strong> zählt 25. <strong>Bullseye</strong> zählt 50.</li>
+      <li>Nach deiner Aufnahme tippe auf <strong>„Runde speichern“</strong>. Bei DartRoulette geht es nach einem richtigen Treffer automatisch weiter.</li>
+      <li>Ein gültiger Gewinnwurf beendet die Runde automatisch. In 301, 501 und Restjagd kannst du den Gewinnwurf anschließend noch bearbeiten.</li></ul>
+      <p class="hint">Double Out bedeutet: Der letzte Dart muss ein Doppel oder Bullseye sein.</p>`,
+    `<p>Vor einem Spiel mit mehreren Spielern wirft jeder <strong>einen Dart</strong>. So entscheidet ihr, wer beginnt. Auch die KI macht mit.</p>
+      <div class="help-example"><div class="help-start-example"><span>Spieler 1 <strong>T20 · 60</strong></span><span class="help-highlight">Spieler 2 <strong>Bullseye ★</strong></span></div><p><strong>Spieler 2 beginnt!</strong></p></div>
+      <ol class="help-steps"><li>Jeder trägt seinen Treffer ein und tippt auf <strong>„Treffer bestätigen“</strong>.</li>
+      <li>Der höchste Wert gewinnt. <strong>Bullseye schlägt hier sogar T20.</strong> Sonst zählen die normalen Punkte, zum Beispiel Double 20 = 40.</li>
+      <li>Bei Gleichstand werfen nur die Spieler mit dem höchsten Wert erneut.</li></ol>
+      <p class="hint">Diese Würfe zählen nur für die Startreihenfolge. Solo beginnt dein Spiel sofort. Bei „Noch eine Runde“ spielt ihr den Startspieler neu aus.</p>`
+  ];
+  return `<div class="modal-backdrop help-backdrop"><section class="help-dialog" role="dialog" aria-modal="true" aria-labelledby="help-title" tabindex="-1">
+    <header class="help-head"><div><span class="hint">Neuigkeiten &amp; Hilfe · Einführung</span><h2 id="help-title">${titles[helpStep]}</h2></div><button class="icon-button" data-action="close-help" aria-label="Hilfe schließen">✕</button></header>
+    <nav class="help-topics" aria-label="Hilfethemen"><button class="secondary" data-action="help-step" data-step="0" aria-pressed="${helpStep < 2}">Darts eingeben</button><button class="secondary" data-action="help-step" data-step="2" aria-pressed="${helpStep === 2}">Wer beginnt?</button></nav>
+    <div class="help-page" key="${helpStep}">${pages[helpStep]}</div>
+    <footer class="help-footer"><span>Schritt ${helpStep + 1} von 3</span><div class="actions">${helpStep > 0 ? `<button class="secondary" data-action="help-step" data-step="${helpStep - 1}">Zurück</button>` : ""}${helpStep < 2 ? `<button class="primary" data-action="help-step" data-step="${helpStep + 1}">Weiter</button>` : '<button class="primary" data-action="finish-help">Verstanden</button>'}</div></footer>
+  </section></div>`;
+}
+
+function openHelp(step = 0) {
+  helpReturnFocus = document.activeElement;
+  helpOpen = true;
+  helpStep = Math.max(0, Math.min(2, step));
+  helpDemoType = "single";
+  refreshHelp();
+}
+
+function updateHelpStep(step) {
+  helpStep = Math.max(0, Math.min(2, step));
+  refreshHelp();
+}
+
+function refreshHelp(selector = ".help-dialog") {
+  app.querySelector(".help-backdrop")?.remove();
+  render();
+  app.querySelector(selector)?.focus({ preventScroll: true });
+}
+
+function closeHelp(understood) {
+  helpOpen = false;
+  if (understood) state.helpSeenVersion = 1;
+  saveAndRender();
+  if (helpReturnFocus?.isConnected) helpReturnFocus.focus({ preventScroll: true });
+  else app.querySelector('[data-action="open-help"]')?.focus({ preventScroll: true });
 }
