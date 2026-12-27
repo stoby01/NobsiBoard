@@ -1,9 +1,9 @@
-const CACHE_NAME = "nobsiboard-v73";
+const CACHE_NAME = "nobsiboard-v74";
 const ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=73",
-  "./app.js?v=73",
+  "./styles.css?v=74",
+  "./app.js?v=74",
   "./manifest.webmanifest",
   "./logo-512.png",
   "./header-transparent.png"

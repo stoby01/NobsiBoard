@@ -1637,6 +1637,9 @@ function renderDartPad(game) {
 }
 
 function renderScoreCard(player, active) {
+  const average = player.totalDarts > 0
+    ? (3 * player.throwsTotal / player.totalDarts).toFixed(1).replace(".", ",")
+    : "–";
   const reaction = state.activeGame && state.activeGame.lastReaction && state.activeGame.lastReaction.playerId === player.id
     ? state.activeGame.lastReaction.type
     : "";
@@ -1650,7 +1653,7 @@ function renderScoreCard(player, active) {
         ${active ? `<span class="turn-badge">DRAN</span>` : ""}
       </div>
       <div class="remaining">${player.remaining}</div>
-      <div class="metric-line">Runden: ${player.rounds} - Bestwurf: ${player.highestThrow}</div>
+      <div class="metric-line">Runden: ${player.rounds} · Bestwurf: ${player.highestThrow} · <span title="Punkte pro drei Darts">AVG: ${average}</span></div>
     </article>
   `;
 }
